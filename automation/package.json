@@ -1,0 +1,22 @@
+{
+  "name": "phantom-audit-automation",
+  "version": "1.0.0",
+  "description": "Playwright browser automation for Phantom Audit",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "jest"
+  },
+  "dependencies": {
+    "playwright": "^1.50.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.10.5",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.13",
+    "typescript": "^5.7.2"
+  }
+}
