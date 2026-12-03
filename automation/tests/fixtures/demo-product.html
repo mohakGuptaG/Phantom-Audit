@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Demo Product — Phantom Audit</title>
+  </head>
+  <body>
+    <main>
+      <h1>Noise-Cancelling Studio Headphones</h1>
+      <p class="price">$199.00</p>
+      <p>Cart items: <span id="cart-count">0</span></p>
+      <button id="add-to-cart-btn" type="button">Add to Cart</button>
+      <div id="cart-confirmation" style="display: none">Added to your cart</div>
+    </main>
+    <script>
+      document.getElementById("add-to-cart-btn").addEventListener("click", () => {
+        document.getElementById("cart-count").textContent = "1";
+        document.getElementById("cart-confirmation").style.display = "block";
+      });
+    </script>
+  </body>
+</html>
