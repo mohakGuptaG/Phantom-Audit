@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Demo Funnel — Product</title>
+  </head>
+  <body>
+    <main>
+      <h1>Studio Headphones</h1>
+      <p class="price">$199.00</p>
+      <p>Cart items: <span id="cart-count">0</span></p>
+      <button id="atc" type="button">Add to Cart</button>
+      <div id="status" style="display: none">Added to your cart</div>
+      <a id="view-cart" href="cart.html" style="display: none">View Cart</a>
+    </main>
+    <script>
+      document.getElementById("atc").addEventListener("click", () => {
+        document.getElementById("cart-count").textContent = "1";
+        document.getElementById("status").style.display = "block";
+        document.getElementById("view-cart").style.display = "inline-block";
+      });
+    </script>
+  </body>
+</html>

@@ -19,6 +19,7 @@ import {
 } from "./types";
 
 export * from "./types";
+export { runCheckoutFunnel } from "./browser/funnelNavigator";
 
 const EMPTY_PRODUCT_RESULT: ProductDetectionResult = {
   isProductPage: false,
