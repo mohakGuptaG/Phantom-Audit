@@ -4,9 +4,11 @@ import {
   ScanStatus
 } from "../models/scan.model";
 import { ScanRepository } from "../repositories/scan.repository";
+import { AutomationService } from "../services/automation.service";
 import { ScanService } from "../services/scan.service";
 
 const scanService = new ScanService(new ScanRepository());
+const automationService = new AutomationService(scanService);
 
 const isScanStatus = (value: unknown): value is ScanStatus => {
   return (
@@ -23,6 +25,8 @@ export const createScan = async (
     const { url } = req.body;
 
     const scan = await scanService.createScan(url);
+
+    void automationService.runScan(String(scan._id), scan.url);
 
     res.status(201).json({
       scanId: scan._id,
