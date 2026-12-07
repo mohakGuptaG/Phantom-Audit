@@ -2,6 +2,8 @@ import * as fs from "fs";
 import * as http from "http";
 import * as os from "os";
 import * as path from "path";
+import { closeBrowserSession, launchBrowserSession } from "../src/browser/browserManager";
+import { collectPageEvidence } from "../src/evidence/evidenceCollector";
 import { runCheckoutFunnel } from "../src/index";
 
 describe("runCheckoutFunnel (Phase 3 integration)", () => {
@@ -118,4 +120,104 @@ describe("runCheckoutFunnel (Phase 3 integration)", () => {
     expect(reviewEvidence!.checkboxes.some((c) => c.checked === true)).toBe(true);
     expect(reviewEvidence!.buttons.some((b) => /place order/i.test(b.text))).toBe(true);
   }, 30_000);
+
+  it("collects select, checkbox/radio states, safe inputs, and redacts sensitive fields", async () => {
+    const session = await launchBrowserSession({ headless: true, timeoutMs: 15_000 });
+    try {
+      await session.page.setContent(`
+        <html><body>
+          <form>
+            <select name="shippingSpeed">
+              <option value="standard">Standard (Free)</option>
+              <option value="express" selected>Express ($15.00)</option>
+            </select>
+            <select name="cardType">
+              <option value="secret-card" selected>Secret Card</option>
+            </select>
+            <select name="customSelect">
+              <option value="ambig-opt" selected>Ambiguous Option</option>
+            </select>
+            <input type="checkbox" name="optIn" checked />
+            <input type="checkbox" name="newsletter" />
+            <input type="radio" name="plan" value="basic" checked />
+            <input type="radio" name="plan" value="pro" />
+            <input type="text" name="city" value="Demo City" />
+            <input type="email" name="contactEmail" value="user@example.com" />
+            <input type="tel" name="contactPhone" value="5551234567" />
+            <input type="number" name="ambiguousNum" value="4242" />
+            <input type="password" name="accountPassword" value="super-secret" />
+            <input type="text" name="cardNumber" value="4111111111111111" />
+            <input type="text" name="f1" id="f1" autocomplete="cc-csc" value="999" />
+            <label for="f2">Security Code</label>
+            <input type="text" name="f2" id="f2" value="1234" />
+            <input type="text" name="customField" id="customField" value="ambiguous-val" />
+            <input type="hidden" name="csrfToken" value="hidden-token" />
+          </form>
+        </body></html>
+      `);
+
+      const evidence = await collectPageEvidence(session.page, "CHECKOUT");
+
+      const selectEl = evidence.inputs.find((i) => i.name === "shippingSpeed");
+      expect(selectEl?.selectedValue).toBe("express");
+      expect(selectEl?.selectedLabel).toBe("Express ($15.00)");
+
+      const cardSelect = evidence.inputs.find((i) => i.name === "cardType");
+      expect(cardSelect?.selectedValue).toBe("[REDACTED]");
+      expect(cardSelect?.selectedLabel).toBe("[REDACTED]");
+
+      const ambigSelect = evidence.inputs.find((i) => i.name === "customSelect");
+      expect(ambigSelect?.selectedValue).toBeUndefined();
+      expect(ambigSelect?.selectedLabel).toBeUndefined();
+
+      expect(evidence.checkboxes.find((c) => c.name === "optIn")?.checked).toBe(true);
+      expect(evidence.checkboxes.find((c) => c.name === "newsletter")?.checked).toBe(false);
+
+      expect(evidence.radios.find((r) => r.checked === true)).toBeDefined();
+      expect(evidence.radios.find((r) => r.checked === false)).toBeDefined();
+
+      expect(evidence.inputs.find((i) => i.name === "city")?.value).toBe("Demo City");
+      expect(evidence.inputs.find((i) => i.name === "contactEmail")?.value).toBeUndefined();
+      expect(evidence.inputs.find((i) => i.name === "contactPhone")?.value).toBeUndefined();
+      expect(evidence.inputs.find((i) => i.name === "ambiguousNum")?.value).toBeUndefined();
+      expect(evidence.inputs.find((i) => i.name === "accountPassword")?.value).toBe("[REDACTED]");
+      expect(evidence.inputs.find((i) => i.name === "cardNumber")?.value).toBe("[REDACTED]");
+      expect(evidence.inputs.find((i) => i.name === "f1")?.value).toBe("[REDACTED]");
+      expect(evidence.inputs.find((i) => i.name === "f2")?.value).toBe("[REDACTED]");
+      expect(evidence.inputs.find((i) => i.name === "customField")?.value).toBeUndefined();
+      expect(evidence.inputs.find((i) => i.name === "csrfToken")).toBeUndefined();
+
+      const serialized = JSON.stringify(evidence);
+      for (const secret of [
+        "super-secret",
+        "4111111111111111",
+        "999",
+        "1234",
+        "secret-card",
+        "Secret Card",
+        "user@example.com",
+        "5551234567",
+        "4242",
+        "ambiguous-val",
+        "hidden-token"
+      ]) {
+        expect(serialized).not.toContain(secret);
+      }
+    } finally {
+      await closeBrowserSession(session);
+    }
+  }, 25_000);
+
+  it("does not crash when collecting evidence on an empty page", async () => {
+    const session = await launchBrowserSession({ headless: true, timeoutMs: 15_000 });
+    try {
+      await session.page.setContent("<html><body></body></html>");
+      const evidence = await collectPageEvidence(session.page, "UNKNOWN");
+      expect(evidence.stage).toBe("UNKNOWN");
+      expect(evidence.buttons).toEqual([]);
+      expect(evidence.inputs).toEqual([]);
+    } finally {
+      await closeBrowserSession(session);
+    }
+  }, 25_000);
 });

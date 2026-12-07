@@ -13,6 +13,24 @@ import {
 
 const PRICE_REGEX = /(?:[$₹€£]\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|INR|EUR|GBP))/gi;
 const FEE_LINE_REGEX = /(?:handling|convenience|service|shipping|delivery|processing|protection|insurance|tax|fee)[^.\n]{0,80}/gi;
+const SENSITIVE_FIELD_REGEX = /password|passwd|passcode|secret|token|card|ccnum|cc-|cvv|cvc|csc|expiry|\bexp\b|\bssn\b|\bsin\b|tax.?id|passport|driver|license|\bpin\b|\bauth\b|\botp\b|\b2fa\b|\bmfa\b|security.?code|routing|iban|account.?number/i;
+const SAFE_FIELD_REGEX = /\b(city|state|province|region|country|zip|postal|address|street|apt|suite|shipping(?:speed)?|delivery|company|organization|notes|comment|quantity|qty|coupon|promo|search|query)\b/i;
+
+function classifyInputPrivacy(
+  type: string | null,
+  descriptor: string
+): "sensitive" | "safe" | "ambiguous" {
+  if (type === "password" || type === "hidden") {
+    return "sensitive";
+  }
+  if (SENSITIVE_FIELD_REGEX.test(descriptor)) {
+    return "sensitive";
+  }
+  if (type === "search" || SAFE_FIELD_REGEX.test(descriptor)) {
+    return "safe";
+  }
+  return "ambiguous";
+}
 
 async function extractElements(
   locator: Locator,
@@ -43,6 +61,74 @@ async function extractElements(
       checked = await el.isChecked().catch(() => undefined);
     }
 
+    let value: string | undefined;
+    let selectedValue: string | undefined;
+    let selectedLabel: string | undefined;
+
+    const getDescriptor = async (): Promise<string> =>
+      el
+        .evaluate((node) => {
+          const input = node as HTMLElement;
+          const idAttr = input.getAttribute("id");
+          const labelFor = idAttr
+            ? document.querySelector(`label[for="${CSS.escape(idAttr)}"]`)?.textContent ?? ""
+            : "";
+          const wrappingLabel = input.closest("label")?.textContent ?? "";
+          return [
+            input.getAttribute("name") ?? "",
+            idAttr ?? "",
+            input.getAttribute("autocomplete") ?? "",
+            input.getAttribute("placeholder") ?? "",
+            input.getAttribute("aria-label") ?? "",
+            labelFor,
+            wrappingLabel
+          ].join(" ");
+        })
+        .catch(() => `${name ?? ""} ${id ?? ""}`);
+
+    let elementText = text.trim();
+    if (tag === "select") {
+      const privacy = classifyInputPrivacy(type, await getDescriptor());
+      if (privacy === "sensitive") {
+        elementText = "[REDACTED]";
+        selectedValue = "[REDACTED]";
+        selectedLabel = "[REDACTED]";
+      } else if (privacy === "safe") {
+        const selectInfo = await el
+          .evaluate((node) => {
+            const select = node as HTMLSelectElement;
+            const opt = select.selectedOptions?.[0];
+            return {
+              value: select.value ?? "",
+              label: opt?.text?.trim() ?? ""
+            };
+          })
+          .catch(() => undefined);
+        if (selectInfo) {
+          selectedValue = selectInfo.value;
+          selectedLabel = selectInfo.label;
+        }
+      } else {
+        elementText = "";
+      }
+    } else if (
+      (tag === "input" || tag === "textarea") &&
+      type !== "checkbox" &&
+      type !== "radio" &&
+      type !== "submit" &&
+      type !== "button"
+    ) {
+      const privacy = classifyInputPrivacy(type, await getDescriptor());
+      if (privacy === "sensitive") {
+        value = "[REDACTED]";
+      } else if (privacy === "safe") {
+        const rawVal = await el.inputValue().catch(() => undefined);
+        if (rawVal !== undefined && rawVal.length > 0) {
+          value = rawVal;
+        }
+      }
+    }
+
     const boundingBox: BoundingBox | undefined = box
       ? {
           x: Math.round(box.x),
@@ -54,13 +140,16 @@ async function extractElements(
 
     results.push({
       tag,
-      text: text.trim(),
+      text: elementText,
       ...(type ? { type } : {}),
       ...(name ? { name } : {}),
       ...(id ? { id } : {}),
       ...(href ? { href } : {}),
       ...(checked !== undefined ? { checked } : {}),
       ...(disabled ? { disabled } : {}),
+      ...(value !== undefined ? { value } : {}),
+      ...(selectedValue !== undefined ? { selectedValue } : {}),
+      ...(selectedLabel !== undefined ? { selectedLabel } : {}),
       ...(boundingBox ? { boundingBox } : {})
     });
   }
@@ -96,7 +185,54 @@ export async function collectPageEvidence(
   stage: PageType,
   logger?: NavigationLogger
 ): Promise<PageEvidence> {
-  const visibleText = ((await page.locator("body").innerText().catch(() => "")) || "").trim();
+  const visibleText = await page
+    .locator("body")
+    .evaluate(
+      (body, { source, flags }) => {
+        const sensitiveRe = new RegExp(source, flags);
+        const clone = body.cloneNode(true) as HTMLElement;
+        for (const select of Array.from(clone.querySelectorAll("select"))) {
+          const idAttr = select.getAttribute("id");
+          const labelFor = idAttr
+            ? clone.querySelector(`label[for="${CSS.escape(idAttr)}"]`)?.textContent ?? ""
+            : "";
+          const wrappingLabel = select.closest("label")?.textContent ?? "";
+          const descriptor = [
+            select.getAttribute("name") ?? "",
+            idAttr ?? "",
+            select.getAttribute("autocomplete") ?? "",
+            select.getAttribute("placeholder") ?? "",
+            select.getAttribute("aria-label") ?? "",
+            labelFor,
+            wrappingLabel
+          ].join(" ");
+          if (sensitiveRe.test(descriptor)) {
+            const wrappingLabel = select.closest("label");
+
+            const associatedLabel = idAttr
+            ? clone.querySelector(`label[for="${CSS.escape(idAttr)}"]`)
+            : null;
+
+            // Redact labels that may contain sensitive field text.
+            if (wrappingLabel) {
+              wrappingLabel.textContent = "[REDACTED]";
+            }
+
+            if (associatedLabel && associatedLabel !== wrappingLabel) {
+              associatedLabel.textContent = "[REDACTED]";
+            }
+
+            // If the select is not inside a label, redact it directly.
+            if (!wrappingLabel) {
+              select.textContent = "[REDACTED]";
+            }
+          }
+        }
+        return (clone.innerText || clone.textContent || "").trim();
+      },
+      { source: SENSITIVE_FIELD_REGEX.source, flags: SENSITIVE_FIELD_REGEX.flags }
+    )
+    .catch(() => "");
 
   const [buttons, checkboxes, radios, inputs, labels, links] = await Promise.all([
     extractElements(page.locator('button, input[type="submit"], input[type="button"]'), "button"),

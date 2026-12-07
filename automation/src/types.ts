@@ -71,6 +71,9 @@ export interface UIElementEvidence {
   href?: string;
   checked?: boolean;
   disabled?: boolean;
+  value?: string;
+  selectedValue?: string;
+  selectedLabel?: string;
   boundingBox?: BoundingBox;
 }
 
