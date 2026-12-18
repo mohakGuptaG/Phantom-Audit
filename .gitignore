@@ -3,3 +3,10 @@ dist/
 .env
 automation/dist/
 coverage/
+
+.env.*
+!.env.example
+data/scans/
+
+automation/phase3-evidence/
+automation/playwright-smoke-test.png
